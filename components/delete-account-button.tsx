@@ -8,9 +8,40 @@ type DeleteAccountButtonProps = {
   accountEmail?: string | null;
   disabled?: boolean;
   disabledMessage?: string;
+  isExperienceAccount?: boolean;
 };
 
-export function DeleteAccountButton({ accountEmail, disabled = false, disabledMessage }: DeleteAccountButtonProps) {
+type AccountActionResponse = {
+  error?: unknown;
+};
+
+function containsChinese(value: string) {
+  return /[\u3400-\u9fff]/u.test(value);
+}
+
+async function readAccountActionError(response: Response, fallback: string) {
+  let result: AccountActionResponse | null = null;
+
+  try {
+    result = await response.json();
+  } catch {
+    result = null;
+  }
+
+  if (response.status === 401) {
+    return "登录状态已失效，请重新登录后再试。";
+  }
+
+  const serverMessage = typeof result?.error === "string" ? result.error.trim() : "";
+  return serverMessage && containsChinese(serverMessage) ? serverMessage : fallback;
+}
+
+export function DeleteAccountButton({
+  accountEmail,
+  disabled = false,
+  disabledMessage,
+  isExperienceAccount = false
+}: DeleteAccountButtonProps) {
   const [pending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState("");
@@ -18,6 +49,10 @@ export function DeleteAccountButton({ accountEmail, disabled = false, disabledMe
   const normalizedConfirmEmail = confirmEmail.trim().toLowerCase();
   const normalizedAccountEmail = (accountEmail || "").trim().toLowerCase();
   const emailMatches = Boolean(normalizedAccountEmail) && normalizedConfirmEmail === normalizedAccountEmail;
+  const actionLabel = isExperienceAccount ? "重置体验数据" : "注销账号";
+  const pendingLabel = isExperienceAccount ? "正在重置…" : "正在注销…";
+  const unavailableMessage = disabledMessage || `当前状态暂不支持${actionLabel}。`;
+  const failureMessage = isExperienceAccount ? "重置体验数据失败，请稍后重试。" : "注销账号失败，请稍后重试。";
 
   useEffect(() => {
     if (!open) {
@@ -35,6 +70,23 @@ export function DeleteAccountButton({ accountEmail, disabled = false, disabledMe
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !pending) {
+        setOpen(false);
+        setConfirmEmail("");
+        setMessage(null);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, pending]);
+
   function closeModal() {
     if (pending) {
       return;
@@ -49,31 +101,41 @@ export function DeleteAccountButton({ accountEmail, disabled = false, disabledMe
     setMessage(null);
 
     if (disabled) {
-      setMessage(disabledMessage || "当前状态暂不支持注销账号。");
+      setMessage(unavailableMessage);
       return;
     }
 
     if (!emailMatches) {
-      setMessage("请输入当前登录账号的邮箱后再确认注销。");
+      setMessage(`请输入当前账号邮箱后再确认${actionLabel}。`);
       return;
     }
 
-    startTransition(() => {
-      void (async () => {
+    startTransition(async () => {
+      try {
         const response = await fetch("/api/account", {
           method: "DELETE"
         });
 
         if (!response.ok) {
-          const result = await response.json();
-          setMessage(result.error || "账号注销失败");
+          setMessage(await readAccountActionError(response, failureMessage));
           return;
         }
+      } catch {
+        setMessage(isExperienceAccount ? "重置失败，请检查网络后重试。" : "注销失败，请检查网络后重试。");
+        return;
+      }
 
+      try {
         await signOut({
           callbackUrl: "/sign-in"
         });
-      })();
+      } catch {
+        setMessage(
+          isExperienceAccount
+            ? "体验数据已重置，但自动退出登录失败，请刷新页面或手动退出。"
+            : "账号已注销，但自动退出登录失败，请刷新页面或手动退出。"
+        );
+      }
     });
   }
 
@@ -84,13 +146,14 @@ export function DeleteAccountButton({ accountEmail, disabled = false, disabledMe
         type="button"
         onClick={() => {
           setOpen(true);
-          setMessage(disabled ? disabledMessage || "当前状态暂不支持注销账号。" : null);
+          setConfirmEmail("");
+          setMessage(disabled ? unavailableMessage : null);
         }}
       >
-        注销账号
+        {actionLabel}
       </button>
       {disabledMessage ? <div className="helper-text">{disabledMessage}</div> : null}
-      {message && !open ? <div className="notice danger-zone">{message}</div> : null}
+      {message && !open ? <div className="notice danger-zone" role="alert">{message}</div> : null}
 
       {open ? createPortal(
         <div className="auth-modal-backdrop" role="presentation" onMouseDown={closeModal} onWheel={(event) => event.stopPropagation()}>
@@ -102,45 +165,53 @@ export function DeleteAccountButton({ accountEmail, disabled = false, disabledMe
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div className="auth-modal-header">
-              <div>
-                <div className="brand-mark">
-                  <span className="brand-orb" />
-                  DreamSpirit
-                </div>
-                <h2 className="panel-title" id="delete-account-title">
-                  注销账号
-                </h2>
-              </div>
-              <button className="auth-modal-close" type="button" aria-label="关闭" onClick={closeModal}>
+              <h2 className="panel-title" id="delete-account-title">
+                {actionLabel}
+              </h2>
+              <button className="auth-modal-close" disabled={pending} type="button" aria-label="关闭" onClick={closeModal}>
                 ×
               </button>
             </div>
 
             <div className="stack-md">
-              <div className="notice danger-zone">
-                注销后，账号下的私有梦境、共享记录、任务记录与个人设置会被清除。此操作不可撤销，请确认已经完成必要导出。
+              <div className="notice danger-zone" id="delete-account-warning">
+                {isExperienceAccount
+                  ? "重置后，体验账号会恢复示例日记与默认设置，并清除所有体验者新增或修改的日记、共享内容、任务记录、AI 设置和偏好。此操作无法撤销。"
+                  : "注销后，账号下的私有梦境、共享记录、任务记录与个人设置都会被清除。此操作不可撤销，请确认已经完成必要导出。"}
               </div>
 
               <label className="field-group">
-                <span className="field-label">当前登录邮箱</span>
+                <span className="field-label">用于确认的账号邮箱</span>
                 <span className="account-delete-email">{accountEmail || "未读取到邮箱"}</span>
                 <input
+                  aria-describedby="delete-account-warning"
+                  autoComplete="off"
                   className="field-input"
                   disabled={pending || disabled || !accountEmail}
-                  onChange={(event) => setConfirmEmail(event.target.value)}
-                  placeholder="输入当前账号邮箱"
+                  onChange={(event) => {
+                    setConfirmEmail(event.target.value);
+                    if (message) {
+                      setMessage(null);
+                    }
+                  }}
+                  placeholder="输入当前账号邮箱以确认"
                   value={confirmEmail}
                 />
               </label>
 
-              {message ? <div className="notice danger-zone">{message}</div> : null}
+              {message ? <div className="notice danger-zone" role="alert">{message}</div> : null}
 
               <div className="button-row account-delete-actions">
                 <button className="button button-secondary" disabled={pending} type="button" onClick={closeModal}>
                   取消
                 </button>
-                <button className="button button-primary" disabled={pending || disabled || !emailMatches} type="button" onClick={confirmDelete}>
-                  {pending ? "注销中..." : "确认注销"}
+                <button
+                  className="button button-primary"
+                  disabled={pending || disabled || !emailMatches}
+                  type="button"
+                  onClick={confirmDelete}
+                >
+                  {pending ? pendingLabel : `确认${actionLabel}`}
                 </button>
               </div>
             </div>

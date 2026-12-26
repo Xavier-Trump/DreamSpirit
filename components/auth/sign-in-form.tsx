@@ -1,201 +1,85 @@
 "use client";
 
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 
+import { UseDemoAccountButton } from "@/components/auth/use-demo-account-button";
 import { EXPERIENCE_ACCOUNT_EMAIL, EXPERIENCE_ACCOUNT_PASSWORD } from "@/lib/experience-account-constants";
-
-export const EXPERIENCE_ACCOUNT_EVENT = "dreamspirit:use-experience-account";
 
 export function SignInForm({ callbackUrl = "/app", demoMode = false }: { callbackUrl?: string; demoMode?: boolean }) {
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [resetEmail, setResetEmail] = useState("");
-  const [resetCode, setResetCode] = useState("");
-  const [resetPassword, setResetPassword] = useState("");
-  const [resetMessage, setResetMessage] = useState<string | null>(null);
-  const [codeCooldown, setCodeCooldown] = useState(0);
+  const [visible, setVisible] = useState(false);
 
-  useEffect(() => {
-    function fillExperienceAccount() {
-      setEmail(EXPERIENCE_ACCOUNT_EMAIL);
-      setPassword(EXPERIENCE_ACCOUNT_PASSWORD);
-      setError(null);
-    }
-
-    window.addEventListener(EXPERIENCE_ACCOUNT_EVENT, fillExperienceAccount);
-    return () => window.removeEventListener(EXPERIENCE_ACCOUNT_EVENT, fillExperienceAccount);
-  }, []);
-
-  useEffect(() => {
-    if (codeCooldown <= 0) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => setCodeCooldown((seconds) => seconds - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [codeCooldown]);
-
-  function sendResetCode() {
-    if (!resetEmail.trim()) {
-      setResetMessage("请先输入邮箱。");
-      return;
-    }
-
-    setCodeCooldown(60);
-    setResetMessage("验证码已发送。当前版本先展示重置流程，邮件服务尚未启用。");
-  }
-
-  function completePasswordReset() {
-    if (!resetEmail.trim() || !resetCode.trim() || !resetPassword.trim()) {
-      setResetMessage("请填写邮箱、验证码和新密码。");
-      return;
-    }
-
-    setResetMessage("已提交重置请求。验证码功能启用后，这里会完成密码更新。");
-  }
-
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function login(email: string, password: string, experience = false) {
     setLoading(true);
-    setError(null);
-
-    const result = await signIn("credentials", {
-      email,
-      password,
-      redirect: false
-    });
-
-    setLoading(false);
-
-    if (result?.error) {
-      setError("邮箱或密码不正确");
-      return;
+    setError("");
+    try {
+      const result = await signIn("credentials", { email, password, redirect: false });
+      if (!result?.ok || result.error) {
+        setError(experience ? "示例账号暂不可用，请检查是否已导入示例数据。" : "邮箱或密码不正确，请重新输入。");
+        setLoading(false);
+        return;
+      }
+      const target = new URL(callbackUrl, window.location.origin);
+      router.replace(target.origin === window.location.origin ? target.href : "/app");
+    } catch {
+      setError("暂时无法登录，请检查网络后重试。");
+      setLoading(false);
     }
+  }
 
-    router.push(callbackUrl);
-    router.refresh();
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void login(String(data.get("email")).trim(), String(data.get("password")));
   }
 
   return (
     <form className="auth-form stack-lg" onSubmit={handleSubmit}>
-      <div className="stack-sm">
-        <div className="brand-mark">
-          <span className="brand-orb" />
-          Welcome to use DreamSpirit
-        </div>
-        <h1 className="section-title">开始你的梦境宇宙</h1>
-        <p className="muted-text">
-          {demoMode ? "当前为访客浏览模式，登录入口保留完整账号流程。" : "使用内置体验账号或你自己的账号进入 DreamSpirit。"}
-        </p>
-      </div>
-
-      {demoMode ? <div className="notice">访客浏览模式不会写入或修改数据。</div> : null}
-
+      <header className="stack-sm">
+        <h1 className="section-title">欢迎回来</h1>
+        <p className="muted-text">{demoMode ? "当前为只读模式，可以浏览示例日记。" : "登录你的梦境日记"}</p>
+      </header>
       <div className="stack-md">
         <label className="field-group">
           <span className="field-label">邮箱</span>
-          <input className="field-input" value={email} onChange={(event) => setEmail(event.target.value)} />
+          <span className="auth-input">
+            <Mail aria-hidden size={18} />
+            <input className="field-input" required type="email" name="email" autoComplete="username" placeholder="请输入邮箱" />
+          </span>
         </label>
-        <label className="field-group">
-          <span className="field-label">密码</span>
-          <input
-            className="field-input"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-      </div>
-
-      {error ? <div className="notice danger-zone">{error}</div> : null}
-
-      <div className="button-row auth-action-row">
-        <button className="button button-primary" disabled={loading} type="submit">
-          {loading ? "登录中..." : "进入 DreamSpirit"}
-        </button>
-        <Link href={demoMode ? "/app" : "/sign-up"} className="button button-secondary">
-          {demoMode ? "访客浏览" : "注册账号"}
-        </Link>
-        <button className="button button-secondary" type="button" onClick={() => setResetOpen(true)}>
-          找回密码
-        </button>
-      </div>
-
-      <p className="auth-help-copy">
-        遇到问题了？查看
-        <a className="auth-help-link" href="https://github.com/Xavier-Trump/DreamSpirit" target="_blank" rel="noreferrer">
-          帮助
-        </a>
-      </p>
-
-      {resetOpen ? (
-        <div className="auth-modal-backdrop" role="presentation" onMouseDown={() => setResetOpen(false)}>
-          <div
-            className="auth-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="reset-password-title"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="auth-modal-header">
-              <div>
-                <div className="brand-mark">
-                  <span className="brand-orb" />
-                  DreamSpirit
-                </div>
-                <h2 className="panel-title" id="reset-password-title">
-                  重置密码
-                </h2>
-              </div>
-              <button className="auth-modal-close" type="button" aria-label="关闭" onClick={() => setResetOpen(false)}>
-                ×
-              </button>
-            </div>
-
-            <div className="stack-md">
-              <label className="field-group">
-                <span className="field-label">邮箱</span>
-                <div className="auth-code-row">
-                  <input
-                    className="field-input"
-                    value={resetEmail}
-                    onChange={(event) => setResetEmail(event.target.value)}
-                    placeholder="输入绑定邮箱"
-                  />
-                  <button className="button button-primary auth-code-button" type="button" disabled={codeCooldown > 0} onClick={sendResetCode}>
-                    {codeCooldown > 0 ? `${codeCooldown}s` : "发送验证码"}
-                  </button>
-                </div>
-              </label>
-              <label className="field-group">
-                <span className="field-label">验证码</span>
-                <input className="field-input" value={resetCode} onChange={(event) => setResetCode(event.target.value)} placeholder="输入验证码" />
-              </label>
-              <label className="field-group">
-                <span className="field-label">新密码</span>
-                <input
-                  className="field-input"
-                  type="password"
-                  value={resetPassword}
-                  onChange={(event) => setResetPassword(event.target.value)}
-                  placeholder="设置新密码"
-                />
-              </label>
-              {resetMessage ? <div className="notice">{resetMessage}</div> : null}
-              <button className="button button-primary" type="button" onClick={completePasswordReset}>
-                重置密码
-              </button>
-            </div>
+        <div className="field-group">
+          <label className="field-label" htmlFor="password">密码</label>
+          <div className="auth-input">
+            <LockKeyhole aria-hidden size={18} />
+            <input className="field-input" id="password" name="password" type={visible ? "text" : "password"}
+              autoComplete="current-password" required placeholder="请输入密码" />
+            <button type="button" aria-label={visible ? "隐藏密码" : "显示密码"} onClick={() => setVisible(!visible)}>
+              {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
           </div>
         </div>
-      ) : null}
+      </div>
+      {error && <div className="notice danger-zone" role="alert">{error}</div>}
+      <div className="stack-sm">
+        <button className="button button-primary" disabled={loading} type="submit">
+          {loading ? "登录中…" : "登录"} <ArrowRight size={18} aria-hidden />
+        </button>
+        {demoMode ? (
+          <Link href="/app" className="button button-secondary">访客浏览</Link>
+        ) : (
+          <UseDemoAccountButton disabled={loading} onClick={() => login(EXPERIENCE_ACCOUNT_EMAIL, EXPERIENCE_ACCOUNT_PASSWORD, true)} />
+        )}
+      </div>
+      <div className="auth-links">
+        {!demoMode && <span>还没有账号？ <Link className="link-inline" href="/sign-up">注册账号</Link></span>}
+        <a href="/api/help-doc" target="_blank" rel="noreferrer">使用帮助</a>
+      </div>
     </form>
   );
 }

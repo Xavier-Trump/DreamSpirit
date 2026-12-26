@@ -1,15 +1,9 @@
-"use client";
+import { Compass } from "lucide-react";
 
-import { EXPERIENCE_ACCOUNT_EVENT } from "@/components/auth/sign-in-form";
-
-export function UseDemoAccountButton() {
-  function fillExperienceAccount() {
-    window.dispatchEvent(new Event(EXPERIENCE_ACCOUNT_EVENT));
-  }
-
+export function UseDemoAccountButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
   return (
-    <button className="link-inline auth-demo-fill-button" type="button" onClick={fillExperienceAccount}>
-      使用体验账号 →
+    <button className="button button-secondary" type="button" disabled={disabled} onClick={onClick}>
+      <Compass size={18} aria-hidden /> 体验示例日记
     </button>
   );
 }

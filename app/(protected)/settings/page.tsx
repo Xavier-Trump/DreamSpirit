@@ -21,68 +21,95 @@ export default async function SettingsPage() {
     getRuntimeAiConfig(viewer.id),
     getUserDreamPreferences(viewer.id)
   ]);
-  const readOnlyMessage = !viewer.canWrite ? getReadOnlyMessage("保存 AI API 配置") : undefined;
+  const readOnlyMessage = !viewer.canWrite ? getReadOnlyMessage("保存 AI 设置") : undefined;
   const preferencesReadOnlyMessage = !viewer.canWrite ? getReadOnlyMessage("保存梦境标签和主题规则") : undefined;
-  const displayViewerName = viewer.name === "DreamSpirit 梦灵体验账号" ? "DreamSpirit 体验账号" : viewer.name;
+  const isExperienceAccount = viewer.email?.toLowerCase() === EXPERIENCE_ACCOUNT_EMAIL.toLowerCase();
+  const displayViewerName = isExperienceAccount ? "DreamSpirit 体验账号" : viewer.name;
+  const accountActionLabel = isExperienceAccount ? "重置体验数据" : "注销账号";
+  const accountReadOnlyMessage = !viewer.canWrite ? getReadOnlyMessage(accountActionLabel) : undefined;
 
   return (
-    <div className="stack-lg">
-      <section className="app-panel stack-lg">
-        <div className="stack-sm">
-          <span className="brand-mark">
-            <span className="brand-orb" />
-            Settings
-          </span>
-          <h1 className="section-title">你的专属设置中心</h1>
-          <p className="muted-text">管理账号、数据导出与 AI 解析偏好</p>
-        </div>
+    <div className="settings-page stack-lg">
+      <h1 className="section-title">设置</h1>
+
+      <nav className="settings-nav" aria-label="设置页面导航">
+        <a href="#ai">AI 服务</a>
+        <a href="#preferences">日记偏好</a>
+        <a href="#account">账号与导出</a>
+      </nav>
+
+      <section className="app-panel stack-lg settings-section" id="ai" aria-labelledby="settings-ai-title">
+        <h2 className="panel-title" id="settings-ai-title">AI 服务</h2>
+
+        <AiConfigForm
+          initialConfig={toSafeAiConfigResponse(aiConfig)}
+          isSharedAccount={isExperienceAccount}
+          readOnly={!viewer.canWrite}
+          readOnlyMessage={readOnlyMessage}
+        />
       </section>
 
-      <section className="settings-grid settings-grid-balanced">
-        <div className="app-panel stack-md settings-column">
-          <h2 className="panel-title">账号摘要</h2>
-          <div className="metric-card">
-            <div className="metric-label">当前账号</div>
-            <div className="metric-value" style={{ fontSize: 24 }}>
-              {viewer.isGuest ? "访客浏览" : displayViewerName || viewer.email}
-            </div>
-            <p className="helper-text">{viewer.isGuest ? "当前页面使用内置体验数据。" : viewer.email}</p>
-          </div>
-          <div className="card">
-            <div className="helper-text">当前数据库中的梦境总数：{dreams.length}。注销账号会同步清除私有梦境与共享记录。</div>
-          </div>
-          <RunModeSelector />
+      <section className="app-panel stack-lg settings-section" id="preferences" aria-labelledby="settings-preferences-title">
+        <div className="stack-sm">
+          <h2 className="panel-title" id="settings-preferences-title">日记偏好</h2>
+          <p className="muted-text">调整记录梦境时可用的情绪标签与主题规则。修改保存后，会用于新建日记和洞察统计。</p>
+        </div>
 
-          <h2 className="panel-title">导出与保留</h2>
-          <div className="card stack-md">
-            <p className="muted-text">当前提供 Markdown 备份，以及适合浏览器保存为 PDF 的打印报告。</p>
-            <div className="button-row">
-              <a className="button button-primary" href="/api/dreams/export">
-                下载 Markdown
-              </a>
-              <a className="button button-secondary" href="/exports/print">
-                打印 / 保存 PDF
-              </a>
-            </div>
+        <DreamPreferencesForm
+          initialEmotions={dreamPreferences.emotions}
+          initialThemeRules={dreamPreferences.themeRules}
+          readOnly={!viewer.canWrite}
+          readOnlyMessage={preferencesReadOnlyMessage}
+        />
+      </section>
+
+      <section className="app-panel stack-lg settings-section" id="account" aria-labelledby="settings-account-title">
+        <div className="stack-sm">
+          <h2 className="panel-title" id="settings-account-title">账号与导出</h2>
+          <p className="muted-text">查看当前账号、备份日记，或管理账号中的数据。</p>
+        </div>
+
+        <div className="card stack-md">
+          <div className="metric-label">当前账号</div>
+          <div style={{ fontSize: 24, fontWeight: 800 }}>
+            {viewer.isGuest ? "访客浏览" : displayViewerName || viewer.email || "未填写名称"}
           </div>
-          <div className="card danger-zone stack-md">
-            <div style={{ fontWeight: 800 }}>危险操作</div>
-            <p className="helper-text">账号注销是不可逆的，执行前请确认已经完成必要导出。</p>
-            <DeleteAccountButton
-              accountEmail={viewer.email}
-              disabled={!viewer.canWrite && viewer.email !== EXPERIENCE_ACCOUNT_EMAIL}
-              disabledMessage={!viewer.canWrite && viewer.email !== EXPERIENCE_ACCOUNT_EMAIL ? getReadOnlyMessage("注销账号") : undefined}
-            />
+          <p className="helper-text">
+            {viewer.isGuest ? "当前页面使用内置体验数据。" : viewer.email || "未读取到邮箱地址。"}
+          </p>
+          <div className="badge-row">
+            {isExperienceAccount ? <span className="status-badge status-warning">多人共用体验账号</span> : null}
+            <span className="status-badge">共 {dreams.length} 条梦境记录</span>
           </div>
         </div>
 
-        <div className="app-panel stack-md settings-column">
-          <AiConfigForm initialConfig={toSafeAiConfigResponse(aiConfig)} readOnly={!viewer.canWrite} readOnlyMessage={readOnlyMessage} />
-          <DreamPreferencesForm
-            initialEmotions={dreamPreferences.emotions}
-            initialThemeRules={dreamPreferences.themeRules}
-            readOnly={!viewer.canWrite}
-            readOnlyMessage={preferencesReadOnlyMessage}
+        <div className="card stack-md">
+          <div style={{ fontWeight: 800 }}>导出日记</div>
+          <p className="helper-text">下载 Markdown 备份，或生成适合用浏览器保存为 PDF 的打印报告。</p>
+          <div className="button-row">
+            <a className="button button-primary" href="/api/dreams/export" download>
+              下载 Markdown
+            </a>
+            <a className="button button-secondary" href="/exports/print">
+              打印 / 保存 PDF
+            </a>
+          </div>
+        </div>
+
+        <RunModeSelector />
+
+        <div className="card danger-zone stack-md">
+          <div style={{ fontWeight: 800 }}>{isExperienceAccount ? "重置体验数据" : "注销账号"}</div>
+          <p className="helper-text">
+            {isExperienceAccount
+              ? "这是供多人共用的体验账号。重置会恢复示例日记与默认设置，并清除所有体验者新增或修改的数据，无法撤销。"
+              : "注销会永久删除账号下的梦境、共享内容和设置，无法恢复。请先导出需要保留的日记。"}
+          </p>
+          <DeleteAccountButton
+            accountEmail={viewer.email}
+            disabled={!viewer.canWrite}
+            disabledMessage={accountReadOnlyMessage}
+            isExperienceAccount={isExperienceAccount}
           />
         </div>
       </section>

@@ -1,9 +1,9 @@
-import { AssetType, AssetStatus, Job, JobType, SharedDreamStatus } from "@prisma/client";
+import { AssetType, AssetStatus, Job, JobType } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { aiProvider } from "@/lib/ai/provider";
 import { moderateSharedDreamLocally } from "@/lib/share-moderation";
-import { saveBase64Asset } from "@/lib/storage";
+import { saveDreamImage } from "@/lib/storage";
 
 export async function processJob(job: Job) {
   switch (job.type) {
@@ -24,34 +24,13 @@ export async function processJob(job: Job) {
   }
 }
 
-async function handleTranscribe(job: Job) {
+function handleTranscribe(job: Job) {
   const payload = job.payload as { dreamId?: string };
   if (!payload.dreamId) {
     throw new Error("Missing dreamId for transcription");
   }
 
   const transcript = "服务端录音转写尚未启用，请使用实时语音听写补充正文。";
-
-  await prisma.dream.update({
-    where: { id: payload.dreamId },
-    data: {
-      contentPlain: transcript,
-      contentRich: {
-        type: "doc",
-        content: [
-          {
-            type: "paragraph",
-            content: [
-              {
-                type: "text",
-                text: transcript
-              }
-            ]
-          }
-        ]
-      }
-    }
-  });
 
   return { transcript };
 }
@@ -162,6 +141,10 @@ async function handleGenerateImage(job: Job) {
     throw new Error("Missing dreamId");
   }
 
+  // Reuse the result if the job was retried after the asset was committed.
+  const saved = await prisma.dreamAsset.findUnique({ where: { id: job.id } });
+  if (saved) return { imageUrl: saved.url };
+
   const dream = await prisma.dream.findUnique({
     where: { id: job.dreamId }
   });
@@ -175,25 +158,12 @@ async function handleGenerateImage(job: Job) {
     prompt: `${dream.title}。${dream.contentPlain}。氛围：${dream.emotions.join("、") || "梦幻"}`
   });
 
-  let url = image.url;
-  let mimeType = image.mimeType;
-
-  if (!url && image.b64) {
-    const stored = await saveBase64Asset({
-      fileName: `dream-${dream.id}-image`,
-      base64: image.b64,
-      contentType: image.mimeType
-    });
-    url = stored.url;
-    mimeType = stored.mimeType;
-  }
-
-  if (!url) {
-    throw new Error("No image URL returned");
-  }
-
-  await prisma.dreamAsset.create({
-    data: {
+  const { url, mimeType } = await saveDreamImage(`dream-${dream.id}-${job.id}`, image);
+  const asset = await prisma.dreamAsset.upsert({
+    where: { id: job.id },
+    update: {},
+    create: {
+      id: job.id,
       dreamId: dream.id,
       type: AssetType.IMAGE,
       url,
@@ -202,7 +172,7 @@ async function handleGenerateImage(job: Job) {
     }
   });
 
-  return { imageUrl: url };
+  return { imageUrl: asset.url };
 }
 
 async function handleModerateShare(job: Job) {

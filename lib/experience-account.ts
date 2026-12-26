@@ -14,6 +14,7 @@ import {
   EXPERIENCE_ACCOUNT_PASSWORD,
   EXPERIENCE_ACCOUNT_PROFILE
 } from "@/lib/experience-account-constants";
+import { demoDreamImageUrls } from "@/lib/dream-image";
 import { ensureUserDreamPreferences } from "@/lib/dream-preferences";
 import { prisma } from "@/lib/prisma";
 
@@ -96,7 +97,7 @@ const experienceDreams: ExperienceDreamSeed[] = [
       { type: "object", value: "列车", normalized: "列车" },
       { type: "action", value: "提醒", normalized: "提醒" }
     ],
-    imageUrl: "/brand/tg-image.png",
+    imageUrl: demoDreamImageUrls["漂浮城市与会说话的鲸"],
     shared: {
       anonymousProfileId: EXPERIENCE_ACCOUNT_PROFILE,
       title: "漂浮城市的最后一班列车",
@@ -134,7 +135,7 @@ const experienceDreams: ExperienceDreamSeed[] = [
       { type: "object", value: "试卷", normalized: "试卷" },
       { type: "state", value: "没有门", normalized: "没有门" }
     ],
-    imageUrl: "/brand/bg-image.png",
+    imageUrl: demoDreamImageUrls["考试大厅里没有门"],
     shared: {
       anonymousProfileId: "paper-moon",
       title: "没有出口的考试大厅",
@@ -172,7 +173,7 @@ const experienceDreams: ExperienceDreamSeed[] = [
       { type: "location", value: "断桥", normalized: "断桥" },
       { type: "object", value: "路灯", normalized: "路灯" }
     ],
-    imageUrl: "/brand/tg-image.png",
+    imageUrl: demoDreamImageUrls["雨夜追逐与断桥"],
     shared: {
       anonymousProfileId: "amber-step",
       title: "断桥前的雨夜追逐",
@@ -210,7 +211,7 @@ const experienceDreams: ExperienceDreamSeed[] = [
       { type: "object", value: "借书卡", normalized: "借书卡" },
       { type: "state", value: "循环", normalized: "循环" }
     ],
-    imageUrl: "/brand/bg-image.png",
+    imageUrl: demoDreamImageUrls["会呼吸的图书馆"],
     shared: {
       anonymousProfileId: "quiet-index",
       title: "图书馆里的循环出口",

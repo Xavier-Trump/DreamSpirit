@@ -136,45 +136,38 @@ export function DreamPreferencesForm({
       return;
     }
 
-    startTransition(() => {
-      void (async () => {
-        try {
-          const response = await fetch("/api/settings/dream-preferences", {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              emotions: nextEmotions,
-              themeRules: nextThemeRules
-            })
-          });
-          const result = await response.json();
+    startTransition(async () => {
+      try {
+        const response = await fetch("/api/settings/dream-preferences", {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            emotions: nextEmotions,
+            themeRules: nextThemeRules
+          })
+        });
+        const result = await response.json();
 
-          if (!response.ok) {
-            throw new Error(result.error || "保存梦境标签和主题规则失败。");
-          }
-
-          setEmotions(result.emotions);
-          setThemeRules(result.themeRules.map((rule: { key: string; label: string; keywords: string[]; enabled: boolean }) => toThemeRuleFormItem(rule)));
-          setMessage("梦境标签和主题规则已保存。新建梦境和洞察统计会使用最新配置。");
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "保存梦境标签和主题规则失败。");
+        if (!response.ok) {
+          throw new Error(result.error || "保存梦境标签和主题规则失败。");
         }
-      })();
+
+        setEmotions(result.emotions);
+        setThemeRules(result.themeRules.map((rule: { key: string; label: string; keywords: string[]; enabled: boolean }) => toThemeRuleFormItem(rule)));
+        setMessage("梦境标签和主题规则已保存。新建梦境和洞察统计会使用最新配置。");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "保存梦境标签和主题规则失败。");
+      }
     });
   }
 
   return (
     <form className="card stack-md dream-preferences-card" onSubmit={handleSubmit}>
-      <div>
-        <div className="field-label">梦境标签与主题规则</div>
-        <div style={{ fontWeight: 800, marginTop: 6 }}>本地数据库保存，按用户独立生效</div>
-      </div>
-
       <section className="field-group">
         <div className="dream-section-header">
-          <span className="field-label">情绪标签</span>
+          <h3 className="field-label">情绪标签</h3>
           <button className="dream-add-button" disabled={readOnly || pending} onClick={() => setAddingEmotion(true)} type="button">
             + 添加
           </button>
@@ -183,6 +176,7 @@ export function DreamPreferencesForm({
         {addingEmotion ? (
           <div className="dream-add-row">
             <input
+              aria-label="新的情绪标签"
               autoFocus
               className="field-input"
               disabled={readOnly || pending}
@@ -226,7 +220,7 @@ export function DreamPreferencesForm({
 
       <section className="stack-md">
         <div className="dream-section-header">
-          <span className="field-label">主题规则</span>
+          <h3 className="field-label">主题规则</h3>
           <button className="dream-add-button" disabled={readOnly || pending || addingRule} onClick={addRule} type="button">
             + 新增规则
           </button>
@@ -330,8 +324,8 @@ export function DreamPreferencesForm({
       </div>
 
       {readOnlyMessage ? <div className="notice">{readOnlyMessage}</div> : null}
-      {message ? <div className="notice">{message}</div> : null}
-      {error ? <div className="notice danger-zone">{error}</div> : null}
+      {message ? <div className="notice" role="status">{message}</div> : null}
+      {error ? <div className="notice danger-zone" role="alert">{error}</div> : null}
     </form>
   );
 }

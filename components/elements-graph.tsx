@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import type { KeyboardEvent } from "react";
 import { useMemo, useState } from "react";
 
+import { elementTypeLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 type ElementNode = {
@@ -10,6 +12,10 @@ type ElementNode = {
   label: string;
   type: string;
   count: number;
+  recentDreams: Array<{
+    id: string;
+    title: string;
+  }>;
 };
 
 type ElementLink = {
@@ -18,37 +24,46 @@ type ElementLink = {
   count: number;
 };
 
-const graphWidth = 840;
+const graphWidth = 520;
 const graphHeight = 520;
-const nodePalette = ["#ff8c42", "#6dd3ce", "#ffc857", "#8fe3bc", "#ff9393", "#b8a7ff"];
+const nodePalette = new Map([
+  ["character", "#f2a7a4"],
+  ["location", "#b9acff"],
+  ["object", "#82dfcf"],
+  ["action", "#f2c277"],
+  ["weather", "#93c6ff"],
+  ["state", "#da9ee0"]
+]);
 
 function nodeColor(type: string) {
-  const seed = Array.from(type).reduce((sum, char) => sum + char.charCodeAt(0), 0);
-  return nodePalette[seed % nodePalette.length];
+  return nodePalette.get(type) ?? "#cbd8f1";
 }
 
 function linkKey(link: ElementLink) {
   return `${link.source}-${link.target}`;
 }
 
-export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: ElementLink[] }) {
-  const [selectedId, setSelectedId] = useState(nodes[0]?.id ?? "");
+type GraphProps = { nodes: ElementNode[]; links: ElementLink[]; initialId?: string };
+
+export function ElementsGraph({ nodes, links, initialId }: GraphProps) {
+  const [selectedId, setSelectedId] = useState(initialId ?? nodes[0]?.id ?? "");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const positionedNodes = useMemo(() => {
     const centerX = graphWidth / 2;
     const centerY = graphHeight / 2;
-    const radius = 190;
+
     const maxCount = Math.max(1, ...nodes.map((node) => node.count));
 
     return nodes.map((node, index) => {
       const angle = (Math.PI * 2 * index) / Math.max(1, nodes.length) - Math.PI / 2;
-      const weightOffset = (node.count / maxCount) * 34;
+      // Stagger crowded nodes and round coordinates for identical server and browser markup.
+      const radius = nodes.length === 1 ? 0 : nodes.length > 9 && index % 2 ? 116 : 192;
       return {
         ...node,
-        x: centerX + Math.cos(angle) * (radius - weightOffset),
-        y: centerY + Math.sin(angle) * (radius - weightOffset),
-        r: 18 + (node.count / maxCount) * 24,
+        x: Math.round(centerX + Math.cos(angle) * radius),
+        y: Math.round(centerY + Math.sin(angle) * radius),
+        r: Math.round(7 + (node.count / maxCount) * 8),
         color: nodeColor(node.type)
       };
     });
@@ -73,9 +88,20 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
     );
   }
 
-  const relatedIds = getRelatedIds(selectedId);
   const activeRelatedIds = getRelatedIds(activeId);
   const activeLinks = links.filter((link) => link.source === activeId || link.target === activeId);
+  const relatedLinks = links
+    .flatMap((link) => {
+      if (link.source === selectedId) {
+        return [{ id: link.target, count: link.count }];
+      }
+      if (link.target === selectedId) {
+        return [{ id: link.source, count: link.count }];
+      }
+      return [];
+    })
+    .filter((related) => nodeMap.has(related.id))
+    .sort((a, b) => b.count - a.count);
   const strongestRelatedIds = new Set(
     [...activeLinks]
       .sort((a, b) => b.count - a.count)
@@ -96,10 +122,11 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
     setHoveredId(null);
   }
 
-  function selectByOffset(currentId: string, offset: number) {
+  function selectByOffset(element: SVGGElement, currentId: string, offset: number) {
     const currentIndex = positionedNodes.findIndex((node) => node.id === currentId);
     const nextIndex = (Math.max(0, currentIndex) + offset + positionedNodes.length) % positionedNodes.length;
-    selectNode(positionedNodes[nextIndex]?.id || currentId);
+    selectNode(positionedNodes[nextIndex].id);
+    element.parentElement?.querySelectorAll<SVGGElement>(".graph-node")[nextIndex]?.focus();
   }
 
   function handleNodeKeyDown(event: KeyboardEvent<SVGGElement>, nodeId: string) {
@@ -111,13 +138,13 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
 
     if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       event.preventDefault();
-      selectByOffset(nodeId, 1);
+      selectByOffset(event.currentTarget, nodeId, 1);
       return;
     }
 
     if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
       event.preventDefault();
-      selectByOffset(nodeId, -1);
+      selectByOffset(event.currentTarget, nodeId, -1);
     }
   }
 
@@ -155,7 +182,12 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
 
   return (
     <div className="graph-layout">
-      <div className="graph-canvas" role="img" aria-label="梦境元素关系图谱">
+      <div className="graph-canvas" role="group" aria-label="梦境元素关系图谱">
+        <div className="graph-legend">
+          {[...new Set(nodes.map((node) => node.type))].map((type) => (
+            <span key={type}><i style={{ backgroundColor: nodeColor(type) }} />{elementTypeLabel(type)}</span>
+          ))}
+        </div>
         <svg viewBox={`0 0 ${graphWidth} ${graphHeight}`} className="element-svg">
           <defs>
             <filter id="graph-node-glow" x="-80%" y="-80%" width="260%" height="260%">
@@ -232,7 +264,7 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
               return (
                 <g
                   key={node.id}
-                  aria-label={`${node.label}，${node.type}，出现 ${node.count} 次`}
+                  aria-label={`${node.label}，${elementTypeLabel(node.type)}，出现 ${node.count} 次`}
                   className={cn("graph-node", selected && "selected", state)}
                   onBlur={() => setHoveredId(null)}
                   onClick={() => selectNode(node.id)}
@@ -240,16 +272,17 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
                   onKeyDown={(event) => handleNodeKeyDown(event, node.id)}
                   onMouseEnter={() => setHoveredId(node.id)}
                   onMouseLeave={() => setHoveredId(null)}
+                  aria-pressed={selected}
                   role="button"
                   style={{ animationDelay: `${index * 42}ms` }}
                   tabIndex={0}
                   transform={`translate(${node.x} ${node.y})`}
                 >
-                  <circle className="graph-node-halo" r={node.r + 13} />
+                  <circle className="graph-node-halo" r={node.r + 14} fill={node.color} />
                   <circle className="graph-node-pulse" r={node.r + 4} />
                   <circle className="graph-node-core" r={node.r} fill={node.color} filter={state === "active" ? "url(#graph-node-glow)" : undefined} />
-                  <text y={node.r + 24} textAnchor="middle">
-                    {node.label}
+                  <text y={node.r + 25} textAnchor="middle">
+                    {Array.from(node.label).length > 4 ? Array.from(node.label).slice(0, 3).join("") + "…" : node.label}
                   </text>
                 </g>
               );
@@ -260,10 +293,10 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
             <g className="graph-tooltip" transform={`translate(${tooltipX} ${tooltipY})`}>
               <rect width="138" height="64" rx="12" />
               <text x="14" y="24" className="graph-tooltip-title">
-                {hoveredNode.label}
+                {Array.from(hoveredNode.label).slice(0, 7).join("")}
               </text>
               <text x="14" y="46" className="graph-tooltip-meta">
-                {hoveredNode.type} · {hoveredNode.count} 次
+                {elementTypeLabel(hoveredNode.type)} · {hoveredNode.count} 次
               </text>
             </g>
           ) : null}
@@ -281,29 +314,46 @@ export function ElementsGraph({ nodes, links }: { nodes: ElementNode[]; links: E
           {selectedNode ? (
             <>
               <div className="badge-row">
-                <span className="chip">类型：{selectedNode.type}</span>
+                <span className="chip">类型：{elementTypeLabel(selectedNode.type)}</span>
                 <span className="chip">出现：{selectedNode.count} 次</span>
               </div>
               <div>
                 <div className="field-label">关联元素</div>
+                <p className="helper-text">数字表示它们在多少条梦里一起出现。</p>
                 <div className="badge-row" style={{ marginTop: 10 }}>
-                  {[...relatedIds].map((id) => {
-                    const node = nodeMap.get(id);
+                  {relatedLinks.map((related) => {
+                    const node = nodeMap.get(related.id);
                     return node ? (
                       <button
-                        key={id}
+                        key={related.id}
+                        aria-label={`${node.label}，${related.count} 条共同梦境`}
                         className="chip graph-chip"
                         type="button"
-                        onClick={() => selectNode(id)}
-                        onMouseEnter={() => setHoveredId(id)}
+                        onClick={() => selectNode(related.id)}
+                        onMouseEnter={() => setHoveredId(related.id)}
                         onMouseLeave={() => setHoveredId(null)}
                       >
                         {node.label}
+                        <span className="helper-text"> · {related.count} 条</span>
                       </button>
                     ) : null;
                   })}
-                  {relatedIds.size === 0 ? <span className="helper-text">暂无关联。</span> : null}
+                  {relatedLinks.length === 0 ? <span className="helper-text">暂无关联。</span> : null}
                 </div>
+              </div>
+              <div>
+                <div className="field-label">最近的梦境</div>
+                {selectedNode.recentDreams.length > 0 ? (
+                  <div className="graph-dream-links">
+                    {selectedNode.recentDreams.map((dream) => (
+                      <Link href={`/dreams/${dream.id}`} key={dream.id}>
+                        {dream.title}
+                      </Link>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="helper-text">暂无包含此元素的梦境。</p>
+                )}
               </div>
             </>
           ) : null}

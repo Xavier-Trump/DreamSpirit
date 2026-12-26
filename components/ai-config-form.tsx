@@ -16,12 +16,46 @@ type AiConfigFormProps = {
   initialConfig: SafeAiConfig;
   readOnly?: boolean;
   readOnlyMessage?: string;
+  isSharedAccount?: boolean;
 };
 
-export function AiConfigForm({ initialConfig, readOnly = false, readOnlyMessage }: AiConfigFormProps) {
+type AiConfigResponse = Partial<SafeAiConfig> & {
+  error?: unknown;
+};
+
+function containsChinese(value: string) {
+  return /[\u3400-\u9fff]/u.test(value);
+}
+
+async function readFriendlyError(response: Response, fallback: string) {
+  let result: AiConfigResponse | null = null;
+
+  try {
+    result = await response.json();
+  } catch {
+    result = null;
+  }
+
+  if (response.status === 400) {
+    return "请检查服务商、模型名称和接口地址是否填写完整且有效。";
+  }
+
+  if (response.status === 401) {
+    return "登录状态已失效，请重新登录后再保存。";
+  }
+
+  const serverMessage = typeof result?.error === "string" ? result.error.trim() : "";
+  return serverMessage && containsChinese(serverMessage) ? serverMessage : fallback;
+}
+
+export function AiConfigForm({
+  initialConfig,
+  readOnly = false,
+  readOnlyMessage,
+  isSharedAccount = false
+}: AiConfigFormProps) {
   const [provider, setProvider] = useState(initialConfig.provider);
   const [apiKey, setApiKey] = useState("");
-  const [maskedApiKey, setMaskedApiKey] = useState(initialConfig.maskedApiKey);
   const [hasApiKey, setHasApiKey] = useState(initialConfig.hasApiKey);
   const [chatModel, setChatModel] = useState(initialConfig.chatModel);
   const [imageModel, setImageModel] = useState(initialConfig.imageModel);
@@ -37,105 +71,164 @@ export function AiConfigForm({ initialConfig, readOnly = false, readOnlyMessage 
     setError(null);
 
     if (readOnly) {
-      setError(readOnlyMessage || "访客浏览模式暂不支持保存 AI API 配置。");
+      setError(readOnlyMessage || "访客浏览模式暂不支持保存 AI 设置。");
       return;
     }
 
-    startTransition(() => {
-      void (async () => {
-        try {
-          const response = await fetch("/api/settings/ai-config", {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              provider,
-              apiKey,
-              chatModel,
-              imageModel,
-              chatEndpoint,
-              imageEndpoint
-            })
-          });
-          const result = await response.json();
+    startTransition(async () => {
+      try {
+        const response = await fetch("/api/settings/ai-config", {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            provider,
+            apiKey,
+            chatModel,
+            imageModel,
+            chatEndpoint,
+            imageEndpoint
+          })
+        });
 
-          if (!response.ok) {
-            throw new Error(result.error || "保存 AI API 配置失败");
-          }
-
-          setApiKey("");
-          setMaskedApiKey(result.maskedApiKey || "");
-          setHasApiKey(Boolean(result.hasApiKey));
-          setMessage("AI API 配置已保存。之后触发解析、故事或图片任务时会优先使用这里的配置。");
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "保存 AI API 配置失败");
+        if (!response.ok) {
+          throw new Error(await readFriendlyError(response, "保存 AI 设置失败，请稍后重试。"));
         }
-      })();
+
+        const result = await response.json() as AiConfigResponse;
+
+        setApiKey("");
+        setHasApiKey(Boolean(result.hasApiKey));
+        setProvider(result.provider ?? provider);
+        setChatModel(result.chatModel ?? chatModel);
+        setImageModel(result.imageModel ?? imageModel);
+        setChatEndpoint(result.chatEndpoint ?? chatEndpoint);
+        setImageEndpoint(result.imageEndpoint ?? imageEndpoint);
+        setMessage("AI 设置已保存。");
+      } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : "";
+        setError(containsChinese(errorMessage) ? errorMessage : "保存 AI 设置失败，请检查网络后重试。");
+      }
     });
   }
 
   return (
-    <form className="card stack-md" onSubmit={handleSubmit}>
-      <div>
-        <div className="field-label">AI API 配置</div>
-        <div style={{ fontWeight: 800, marginTop: 6 }}>页面保存，环境变量兜底</div>
-      </div>
+    <form className="stack-lg" aria-busy={pending} onSubmit={handleSubmit}>
+      {readOnlyMessage ? <div className="notice">{readOnlyMessage}</div> : null}
 
-      <div className="grid-two">
-        <label className="field-group">
-          <span className="field-label">供应商</span>
-          <input className="field-input" disabled={readOnly || pending} value={provider} onChange={(event) => setProvider(event.target.value)} />
-        </label>
+      <div className="card stack-md">
+        <div className="badge-row">
+          <span className={`status-badge${hasApiKey ? " status-warning" : ""}`}>
+            {hasApiKey ? "已配置 API Key" : "尚未配置 API Key"}
+          </span>
+        </div>
+
+        <p className="helper-text">
+          {hasApiKey
+            ? "更换密钥时再填写。首次使用请在日记里试一次解析。"
+            : "填入服务商提供的密钥，保存后就能在日记里请求解析、故事和画面。"}
+        </p>
+
+        {isSharedAccount ? (
+          <div className="notice danger-zone">
+            体验账号由多人共用。请勿在这里填写你的个人 API Key，也不要保存私人内容。需要使用自己的 AI 配置时，请登录个人账号。
+          </div>
+        ) : null}
 
         <label className="field-group">
           <span className="field-label">API Key</span>
           <input
+            autoComplete="off"
             className="field-input"
             disabled={readOnly || pending}
-            placeholder={hasApiKey ? `已保存：${maskedApiKey}，留空保持不变` : "粘贴你的 API Key"}
+            onChange={(event) => setApiKey(event.target.value)}
+            placeholder={hasApiKey ? "留空则继续使用当前 API Key" : "粘贴你的 API Key"}
+            spellCheck={false}
             type="password"
             value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
           />
         </label>
       </div>
 
-      <div className="grid-two">
-        <label className="field-group">
-          <span className="field-label">聊天 / 解析模型</span>
-          <input className="field-input" disabled={readOnly || pending} value={chatModel} onChange={(event) => setChatModel(event.target.value)} />
-        </label>
+      <details className="card">
+        <summary style={{ cursor: "pointer", fontWeight: 800 }}>高级设置：服务商、模型与接口地址</summary>
+        <div className="stack-md" style={{ marginTop: 16 }}>
+          <p className="helper-text">通常保持当前值即可。只有在你明确知道服务商要求时，才需要修改这些项目。</p>
 
-        <label className="field-group">
-          <span className="field-label">图片模型</span>
-          <input className="field-input" disabled={readOnly || pending} value={imageModel} onChange={(event) => setImageModel(event.target.value)} />
-        </label>
-      </div>
+          <div className="grid-two">
+            <label className="field-group">
+              <span className="field-label">服务商</span>
+              <input
+                className="field-input"
+                disabled={readOnly || pending}
+                onChange={(event) => setProvider(event.target.value)}
+                required
+                value={provider}
+              />
+            </label>
 
-      <label className="field-group">
-        <span className="field-label">聊天 Endpoint</span>
-        <input className="field-input" disabled={readOnly || pending} value={chatEndpoint} onChange={(event) => setChatEndpoint(event.target.value)} />
-      </label>
+            <label className="field-group">
+              <span className="field-label">聊天 / 解析模型</span>
+              <input
+                className="field-input"
+                disabled={readOnly || pending}
+                onChange={(event) => setChatModel(event.target.value)}
+                required
+                value={chatModel}
+              />
+            </label>
+          </div>
 
-      <label className="field-group">
-        <span className="field-label">图片 Endpoint</span>
-        <input className="field-input" disabled={readOnly || pending} value={imageEndpoint} onChange={(event) => setImageEndpoint(event.target.value)} />
-      </label>
+          <label className="field-group">
+            <span className="field-label">图片模型</span>
+            <input
+              className="field-input"
+              disabled={readOnly || pending}
+              onChange={(event) => setImageModel(event.target.value)}
+              required
+              value={imageModel}
+            />
+          </label>
 
-      <div className="helper-text">
-        API Key 不会在页面明文回显；如果这里没有配置，系统会继续使用 `.env.local` 里的默认值。
-      </div>
+          <div className="grid-two">
+            <label className="field-group">
+              <span className="field-label">聊天接口地址</span>
+              <input
+                className="field-input"
+                disabled={readOnly || pending}
+                inputMode="url"
+                onChange={(event) => setChatEndpoint(event.target.value)}
+                required
+                type="url"
+                value={chatEndpoint}
+              />
+            </label>
+
+            <label className="field-group">
+              <span className="field-label">图片接口地址</span>
+              <input
+                className="field-input"
+                disabled={readOnly || pending}
+                inputMode="url"
+                onChange={(event) => setImageEndpoint(event.target.value)}
+                required
+                type="url"
+                value={imageEndpoint}
+              />
+            </label>
+          </div>
+        </div>
+      </details>
 
       <div className="button-row">
         <button className="button button-primary" disabled={readOnly || pending} type="submit">
-          {pending ? "保存中..." : "保存 AI 配置"}
+          {pending ? "正在保存…" : "保存 API 设置"}
         </button>
       </div>
 
-      {readOnlyMessage ? <div className="notice">{readOnlyMessage}</div> : null}
-      {message ? <div className="notice">{message}</div> : null}
-      {error ? <div className="notice danger-zone">{error}</div> : null}
+      {message ? <div className="notice" role="status">{message}</div> : null}
+      {error ? <div className="notice danger-zone" role="alert">{error}</div> : null}
     </form>
   );
 }

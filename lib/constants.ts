@@ -12,3 +12,23 @@ export const DEFAULT_DREAM_THEME_RULES = [
 
 export const EMOTION_OPTIONS = DEFAULT_EMOTION_OPTIONS;
 export const DREAM_THEME_BENCHMARKS = DEFAULT_DREAM_THEME_RULES;
+
+export const DREAM_STATUS_LABELS = {
+  ACTIVE: "已记录",
+  ARCHIVED: "已归档",
+  DRAFT: "草稿",
+  DELETED: "已删除"
+};
+
+const elementTypes: Record<string, string> = {
+  character: "人物",
+  location: "地点",
+  object: "物品",
+  action: "动作",
+  weather: "天气",
+  state: "状态"
+};
+
+export function elementTypeLabel(type: string) {
+  return Object.hasOwn(elementTypes, type) ? elementTypes[type] : type;
+}

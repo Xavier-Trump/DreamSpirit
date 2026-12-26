@@ -1,29 +1,26 @@
 "use client";
 
+import { BookOpen, CalendarDays, ChartNoAxesColumn, Feather, Menu, Network, Settings, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Sparkles, House, BookOpenText, BrainCircuit, Users, Settings, CalendarDays, Network } from "lucide-react";
+import { useState } from "react";
 
 import { LogoutButton } from "@/components/logout-button";
+import { Wordmark } from "@/components/wordmark";
+import { EXPERIENCE_ACCOUNT_EMAIL } from "@/lib/experience-account-constants";
 import { cn } from "@/lib/utils";
 
 const navItems = [
-  { href: "/app", label: "总览", icon: House },
-  { href: "/dreams/new", label: "记录梦境", icon: BookOpenText },
+  { href: "/app", label: "我的日记", icon: BookOpen },
+  { href: "/dreams/new", label: "记录梦境", icon: Feather },
   { href: "/timeline", label: "时间轴", icon: CalendarDays },
   { href: "/elements", label: "元素图谱", icon: Network },
-  { href: "/insights", label: "洞察报告", icon: BrainCircuit },
+  { href: "/insights", label: "洞察报告", icon: ChartNoAxesColumn },
   { href: "/community", label: "共享梦境", icon: Users },
   { href: "/settings", label: "设置", icon: Settings }
 ];
 
-export function AppShell({
-  children,
-  userName,
-  userEmail,
-  isGuest = false,
-  isDemoMode = false
-}: {
+export function AppShell({ children, userName, userEmail, isGuest, isDemoMode }: {
   children: React.ReactNode;
   userName?: string | null;
   userEmail?: string | null;
@@ -31,61 +28,35 @@ export function AppShell({
   isDemoMode?: boolean;
 }) {
   const currentPath = usePathname();
-  const displayUserName = userName === "DreamSpirit 梦灵体验账号" ? "DreamSpirit 体验账号" : userName;
+  const [open, setOpen] = useState(false);
+  const account = userEmail === EXPERIENCE_ACCOUNT_EMAIL ? "体验账号" : userName || userEmail || "我的账号";
 
   return (
     <div className="app-layout">
-      <aside className="app-sidebar stack-lg">
-        <div className="stack-sm">
-          <span className="brand-mark">
-            <span className="brand-orb" />
-            DreamSpirit 梦灵
-          </span>
-          <div>
-            <h1 className="panel-title">梦境工作台</h1>
-            <p className="muted-text">记录你的梦境，<br></br>看见藏在其中的自己</p>
-          </div>
+      <aside className="app-sidebar" onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
+        <div className="nav-head">
+          <Link href="/app" onClick={() => setOpen(false)}><Wordmark /></Link>
+          <button className="menu-button" aria-expanded={open} aria-controls="navigation"
+            aria-label={open ? "收起导航" : "展开导航"} onClick={() => setOpen(!open)}>
+            {open ? <X /> : <Menu />}
+          </button>
         </div>
-
-        <nav className="sidebar-nav">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = currentPath === item.href || currentPath.startsWith(`${item.href}/`);
-            return (
-              <Link key={item.href} href={item.href} className={cn("nav-link", active && "active")}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-                  <Icon size={16} />
-                  {item.label}
-                </span>
-                <Sparkles size={14} />
+        <div id="navigation" className={cn("navigation", open && "expanded")}>
+          <nav className="sidebar-nav" aria-label="主导航">
+            {navItems.map(({ href, label, icon: Icon }) => (
+              <Link key={href} href={href} className="nav-link" onClick={() => setOpen(false)}
+                aria-current={currentPath === href ? "page" :
+                  href === "/app" && currentPath.startsWith("/dreams/") && currentPath !== "/dreams/new" ? "location" : undefined}>
+                <Icon size={19} strokeWidth={1.7} aria-hidden /> {label}
               </Link>
-            );
-          })}
-        </nav>
-
-        <div className="divider" />
-
-        <div className="stack-md">
-          <div className="card">
-            <div className="field-label">当前账号</div>
-            <div style={{ fontWeight: 800, marginTop: 8 }}>{isGuest ? "访客浏览" : displayUserName || "Dreamer"}</div>
-            <p className="helper-text">
-              {isGuest
-                ? `当前正在浏览 ${displayUserName || "DreamSpirit 体验账号"} 的公开体验数据。`
-                : userEmail || "当前账号会使用数据库保存梦境记录。"}
-            </p>
+            ))}
+          </nav>
+          <div className="account-summary">
+            <span>{isGuest ? "访客" : account}{isDemoMode && " · 只读"}</span>
+            {isGuest ? <Link href="/sign-in">登录</Link> : <LogoutButton />}
           </div>
-          {isDemoMode ? <div className="notice">当前为访客浏览模式，只开放读取与浏览能力。</div> : null}
-          {isGuest ? (
-            <Link className="button button-secondary" href="/sign-in">
-              查看登录页
-            </Link>
-          ) : (
-            <LogoutButton />
-          )}
         </div>
       </aside>
-
       <main className="app-main">{children}</main>
     </div>
   );

@@ -17,7 +17,7 @@ const bodyFont = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "DreamSpirit",
+  title: "梦灵 DreamSpirit · 梦境日记",
   description: "AI 梦境记录、解析、可视化与共享平台。"
 };
 

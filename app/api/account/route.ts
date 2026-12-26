@@ -13,13 +13,13 @@ export async function DELETE() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  if (!viewer.canWrite) {
+    return NextResponse.json({ error: getReadOnlyMessage("注销账号") }, { status: 403 });
+  }
+
   if (viewer.email?.toLowerCase() === EXPERIENCE_ACCOUNT_EMAIL) {
     await resetExperienceAccountData(viewer.id);
     return NextResponse.json({ success: true });
-  }
-
-  if (!viewer.canWrite) {
-    return NextResponse.json({ error: getReadOnlyMessage("注销账号") }, { status: 403 });
   }
 
   await createAuditLog({

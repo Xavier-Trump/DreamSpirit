@@ -1,158 +1,157 @@
 "use client";
 
+import { BookOpen, ImageIcon, LoaderCircle, Share2, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+import { DreamPicture } from "@/components/dream-picture";
+import { pollJob } from "@/lib/poll-job";
+
+const sections = [
+  { path: "analyze", label: "解读", icon: Sparkles, task: "ANALYZE_DREAM" },
+  { path: "story", label: "故事", icon: BookOpen, task: "GENERATE_STORY" },
+  { path: "image", label: "画面", icon: ImageIcon, task: "GENERATE_IMAGE" }
+] as const;
+
+type Section = typeof sections[number]["path"];
+type Action = Section | "share";
+const actionLabels = { analyze: "解析梦境", story: "生成故事", image: "生成图片", share: "匿名共享审核" };
+const shareLabels = { APPROVED: "已公开", REJECTED: "未通过", PENDING: "待审核", WITHDRAWN: "已撤回" };
 
 type DreamActionsProps = {
   dreamId: string;
-  aiConfigured?: boolean;
-  shareStatus?: string | null;
-  shareReview?: {
-    notes?: string | null;
-    riskFlags?: string[];
-  } | null;
-  readOnly?: boolean;
-  readOnlyMessage?: string;
+  title: string;
+  readOnly: boolean;
+  aiConfigured: boolean;
+  hasAnalysis: boolean;
+  story?: string;
+  image: string | null;
+  pendingJob: { id: string; type: string } | null;
+  initialError: boolean;
+  shareStatus?: keyof typeof shareLabels;
+  shareNote?: string | null;
+  sharePreview: { title: string; content: string; tags: string[] };
+  children: React.ReactNode;
 };
 
-type JobResult = {
-  output?: {
-    approved?: boolean;
-    notes?: string;
-    riskFlags?: string[];
-  } | null;
-};
-
-function shareStatusLabel(status?: string | null) {
-  if (status === "APPROVED") {
-    return "已进入共享池";
-  }
-
-  if (status === "REJECTED") {
-    return "未通过";
-  }
-
-  if (status === "PENDING") {
-    return "待审核";
-  }
-
-  return "未提交";
-}
-
-async function pollJob(jobId: string) {
-  while (true) {
-    const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(result.error || "任务查询失败");
-    }
-
-    if (result.status === "succeeded") {
-      return result;
-    }
-
-    if (result.status === "failed") {
-      throw new Error(result.error || "任务失败");
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-  }
-}
-
-export function DreamActions({ dreamId, aiConfigured = false, shareStatus, shareReview, readOnly = false, readOnlyMessage }: DreamActionsProps) {
+export function DreamActions({
+  dreamId, title, readOnly, aiConfigured, hasAnalysis, story, image, pendingJob,
+  initialError, shareStatus, shareNote, sharePreview, children
+}: DreamActionsProps) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const initialSection = sections.find((item) => item.task === pendingJob?.type)?.path;
+  const [section, setSection] = useState<Section>(initialSection ?? "analyze");
+  const [submitting, setSubmitting] = useState(false);
+  const [job, setJob] = useState<{ id: string; action: Action } | null>(
+    pendingJob ? { id: pendingJob.id, action: initialSection ?? "share" } : null
+  );
+  const [message, setMessage] = useState(initialError ? "日记已保存，解析提交失败。你可以在这里重新提交。" : "");
+  const [shareOpen, setShareOpen] = useState(pendingJob?.type === "MODERATE_SHARE");
+  const busy = submitting || Boolean(job);
+  const hasResult = { analyze: hasAnalysis, story: Boolean(story), image: Boolean(image) }[section];
 
-  function runAction(path: string, label: string) {
-    const requiresAi = path === "analyze" || path === "story" || path === "image";
-    if (requiresAi && !aiConfigured) {
-      setMessage("AI 功能还没有配置 API Key。请先到设置页填写 AI API 配置；不配置也可以继续离线记录、编辑、导出和共享审核。");
-      return;
+  useEffect(() => {
+    if (!job) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function watch(current: NonNullable<typeof job>) {
+      try {
+        await pollJob(current.id, signal);
+        if (signal.aborted) return;
+        setMessage(current.action === "share" ? "" : actionLabels[current.action] + "已完成");
+        setShareOpen(false);
+        router.refresh();
+      } catch (error) {
+        if (!signal.aborted) setMessage(error instanceof Error ? error.message : "无法获取结果，请稍后刷新。");
+      } finally {
+        if (!signal.aborted) setJob(null);
+      }
     }
+    void watch(job);
+    return () => controller.abort();
+  }, [job, router]);
 
-    if (readOnly) {
-      setMessage(readOnlyMessage || "访客浏览模式暂不支持这个操作。");
-      return;
+  async function runAction(action: Action) {
+    if (busy || readOnly || (action !== "share" && !aiConfigured)) return;
+    setSubmitting(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/dreams/" + dreamId + "/" + action, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) {
+        setMessage(response.status === 401 ? "请重新登录。" : result.error || "提交失败，请稍后重试。");
+        return;
+      }
+      setJob({ id: result.jobId, action });
+    } catch {
+      setMessage("暂时无法确认是否已提交，请刷新页面查看任务状态。");
+    } finally {
+      setSubmitting(false);
     }
-
-    startTransition(() => {
-      void (async () => {
-        try {
-          setMessage(`${label}任务已加入队列...`);
-          const response = await fetch(`/api/dreams/${dreamId}/${path}`, {
-            method: "POST"
-          });
-          const result = await response.json();
-
-          if (!response.ok) {
-            throw new Error(result.error || `${label}失败`);
-          }
-
-          const jobResult = (await pollJob(result.jobId)) as JobResult;
-          if (path === "share") {
-            const notes = jobResult.output?.notes;
-            setMessage(notes || "匿名共享审核完成，内容已刷新。");
-          } else {
-            setMessage(`${label}完成，内容已刷新。`);
-          }
-          router.refresh();
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : `${label}失败`);
-        }
-      })();
-    });
   }
 
   return (
-    <div className="card stack-md">
-      <div>
-        <div className="field-label">内容动作</div>
-        <div style={{ fontWeight: 800, marginTop: 6 }}>服务端排队执行</div>
-      </div>
-
-      <div className="button-row">
-        <button className="button button-primary" disabled={readOnly || pending || !aiConfigured} onClick={() => runAction("analyze", "梦境解析")}>
-          解析梦境
-        </button>
-        <button className="button button-secondary" disabled={readOnly || pending || !aiConfigured} onClick={() => runAction("story", "创意故事")}>
-          生成故事
-        </button>
-        <button className="button button-secondary" disabled={readOnly || pending || !aiConfigured} onClick={() => runAction("image", "梦境图片")}>
-          生成图片
-        </button>
-        <button className="button button-ghost" disabled={readOnly || pending} onClick={() => runAction("share", "匿名共享审核")}>
-          {shareStatus === "APPROVED" ? "重新提交共享" : "提交匿名共享"}
-        </button>
-        <Link className="button button-secondary" href="/api/dreams/export">
-          导出 Markdown
-        </Link>
-        <Link className="button button-secondary" href="/exports/print">
-          打印 PDF
-        </Link>
-      </div>
-
-      <div className="helper-text">
-        当前共享状态：{shareStatusLabel(shareStatus)}。匿名共享会先做本地规则过滤和隐私脱敏；图片、解析和故事仍通过任务队列完成。
-      </div>
-
-      {!aiConfigured ? (
-        <div className="notice">
-          当前未配置 AI API Key，AI 解析、故事和图片生成暂不可用。离线记录、编辑、时间轴、导出和匿名共享审核可以继续使用。{" "}
-          <Link className="link-inline" href="/settings">
-            去设置
-          </Link>
+    <aside className="entry-tools stack-md" aria-label="探索梦境">
+      <section className="app-panel stack-lg exploration">
+        <div className="reading-tabs" role="group" aria-label="切换内容">
+          {sections.map(({ path, icon: Icon, label }) => (
+            <button key={path} type="button" aria-pressed={section === path} onClick={() => setSection(path)}>
+              <Icon size={17} aria-hidden />{label}
+            </button>
+          ))}
         </div>
-      ) : null}
-
-      {shareReview?.notes ? <div className="notice">{shareReview.notes}</div> : null}
-      {shareReview?.riskFlags?.length ? <div className="helper-text">审核标记：{shareReview.riskFlags.join("、")}</div> : null}
-
-      {readOnlyMessage ? <div className="notice">{readOnlyMessage}</div> : null}
-
-      {message ? <div className="notice">{message}</div> : null}
-    </div>
+        {section === "analyze" && children}
+        {section === "story" && (story ? (
+          <div className="reading story-copy"><h3>{title}</h3><p>{story}</p></div>
+        ) : <p className="muted-text">把梦中的人物和场景写成一篇短篇故事。</p>)}
+        {section === "image" && (image ? (
+          <>
+            <DreamPicture title={title} url={image} />
+            {/^https?:\/\//i.test(image) && (
+              <p className="helper-text">这张画面使用外部链接，链接到期后可能无法查看。</p>
+            )}
+          </>
+        ) : <p className="muted-text">根据梦里的场景和情绪生成一幅画，作为这篇日记的封面。</p>)}
+        {!readOnly && aiConfigured && (
+          <button type="button" className={hasResult ? "button button-secondary" : "button button-primary"}
+            disabled={busy} onClick={() => runAction(section)}>
+            {hasResult && "重新"}{actionLabels[section]}
+          </button>
+        )}
+        {!readOnly && !aiConfigured && !hasResult && (
+          <Link className="button button-secondary" href="/settings#ai">配置 AI 服务后{actionLabels[section]}</Link>
+        )}
+      </section>
+      {(busy || message) && (
+        <div role="status" className="notice task-status">
+          {busy && <LoaderCircle size={18} aria-hidden />}
+          {job ? actionLabels[job.action] + "处理中…" : submitting ? "正在提交…" : message}
+        </div>
+      )}
+      {!readOnly && (
+        <section className="app-panel stack-md entry-share">
+          <button type="button" className="share-toggle" aria-expanded={shareOpen} disabled={busy}
+            onClick={() => setShareOpen(!shareOpen)}>
+            <Share2 size={17} /> {shareOpen ? "收起预览" : "匿名共享"}
+            <span>{shareStatus ? shareLabels[shareStatus] : "未公开"}</span>
+          </button>
+          {shareNote && <p className="helper-text">{shareNote}</p>}
+          {shareOpen && (
+            <div className="stack-md">
+              <p className="helper-text">审核通过后，其他人可阅读以下内容。请检查姓名、地点和标签中的个人信息。</p>
+              <div className="share-preview stack-sm">
+                <strong>{sharePreview.title}</strong>
+                <p>{sharePreview.content}</p>
+                <span className="helper-text">{sharePreview.tags.join("、")}</span>
+              </div>
+              <button className="button button-primary" type="button" disabled={busy} onClick={() => runAction("share")}>
+                确认提交匿名共享
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+    </aside>
   );
 }

@@ -1,4 +1,4 @@
-import { DreamStatus } from "@prisma/client";
+import { AnalysisStatus, DreamStatus } from "@prisma/client";
 
 import { getUserThemeRules } from "@/lib/dream-preferences";
 import { prisma } from "@/lib/prisma";
@@ -47,7 +47,7 @@ export async function getInsightSummary(userId: string) {
   };
 
   for (const dream of dreams) {
-    for (const emotion of dream.emotions) {
+    for (const emotion of new Set(dream.emotions)) {
       emotionMap.set(emotion, (emotionMap.get(emotion) ?? 0) + 1);
     }
 
@@ -58,11 +58,11 @@ export async function getInsightSummary(userId: string) {
     const month = dream.dreamedAt.toISOString().slice(0, 7);
     monthlyMap.set(month, (monthlyMap.get(month) ?? 0) + 1);
 
-    if (dream.analysis) {
-      for (const theme of dream.analysis.themes) {
+    if (dream.analysis?.status === AnalysisStatus.COMPLETED) {
+      for (const theme of new Set(dream.analysis.themes)) {
         themeMap.set(theme, (themeMap.get(theme) ?? 0) + 1);
       }
-      for (const factor of dream.analysis.stressFactors) {
+      for (const factor of new Set(dream.analysis.stressFactors)) {
         stressMap.set(factor, (stressMap.get(factor) ?? 0) + 1);
       }
     }
@@ -76,7 +76,9 @@ export async function getInsightSummary(userId: string) {
       dreams: dreams.length,
       recurringDreams: recurringClusters.recurring,
       realityConnections: totalRealityConnections,
-      analyzedDreams: dreams.filter((dream) => dream.analysis).length
+      analyzedDreams: dreams.filter(
+        (dream) => dream.analysis?.status === AnalysisStatus.COMPLETED
+      ).length
     },
     topThemes: [...themeMap.entries()]
       .sort((a, b) => b[1] - a[1])

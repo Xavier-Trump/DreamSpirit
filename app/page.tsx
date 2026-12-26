@@ -1,5 +1,8 @@
 import { redirect } from "next/navigation";
 
+import { getCurrentUser } from "@/lib/session";
+
 export default async function HomePage() {
-  redirect("/sign-in");
+  const user = await getCurrentUser();
+  redirect(user?.id ? "/app" : "/sign-in");
 }

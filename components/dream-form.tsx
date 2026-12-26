@@ -1,9 +1,10 @@
 "use client";
 
 import { JSONContent } from "@tiptap/core";
+import { Sparkles, Star } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 
 import { BrowserSpeechDictation } from "@/components/browser-speech-dictation";
 import { RichTextEditor } from "@/components/rich-text-editor";
@@ -44,309 +45,328 @@ export function DreamForm({
   mode,
   initialDream,
   emotionOptions,
+  aiConfigured,
   readOnly = false,
   readOnlyMessage
 }: {
   mode: "create" | "edit";
   initialDream?: DreamFormPayload;
   emotionOptions: string[];
+  aiConfigured: boolean;
   readOnly?: boolean;
   readOnlyMessage?: string;
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
-  const [title, setTitle] = useState(initialDream?.title || "");
-  const [contentRich, setContentRich] = useState<JSONContent>(initialDream?.contentRich || defaultDoc());
-  const [contentPlain, setContentPlain] = useState(initialDream?.contentPlain || "");
-  const [dreamedAt, setDreamedAt] = useState(initialDream ? toLocalInput(initialDream.dreamedAt) : toLocalInput(new Date().toISOString()));
-  const [emotions, setEmotions] = useState<string[]>(initialDream?.emotions || []);
-  const [clarity, setClarity] = useState(initialDream?.clarity || 3);
-  const [isRecurring, setIsRecurring] = useState(initialDream?.isRecurring || false);
-  const [realityConnection, setRealityConnection] = useState(initialDream?.realityConnection || "");
+  const [leaving, startTransition] = useTransition();
+  const [draft, setDraft] = useState(() => ({
+    title: initialDream?.title ?? "",
+    contentRich: initialDream?.contentRich ?? defaultDoc(),
+    contentPlain: initialDream?.contentPlain ?? "",
+    dreamedAt: toLocalInput(initialDream?.dreamedAt ?? new Date().toISOString()),
+    emotions: initialDream?.emotions ?? [],
+    clarity: initialDream?.clarity ?? 3,
+    isRecurring: initialDream?.isRecurring ?? false,
+    realityConnection: initialDream?.realityConnection ?? ""
+  }));
+  const [lastSaved, setLastSaved] = useState(draft);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
   const [customEmotion, setCustomEmotion] = useState("");
-  const [dirty, setDirty] = useState(false);
   const [dictationInsert, setDictationInsert] = useState<{ id: number; text: string } | null>(null);
+  const latestDraft = useRef(draft);
+  const dreamId = useRef(initialDream?.id);
+  const saving = useRef(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const disabled = readOnly || leaving || analyzing;
+  const dirty = draft !== lastSaved;
+  const savedStatus = initialDream?.status === "ARCHIVED" ? "ARCHIVED" : "ACTIVE";
+  const emotionLimit = draft.emotions.length >= 8;
+  const visibleEmotions = [...new Set([...emotionOptions, ...draft.emotions].map((item) => item.trim()).filter(Boolean))];
 
-  const endpoint = initialDream?.id ? `/api/dreams/${initialDream.id}` : "/api/dreams";
-  const method = initialDream?.id ? "PATCH" : "POST";
-  const initialized = useRef(false);
-  const dictationInsertId = useRef(0);
-  const visibleEmotionOptions = useMemo(
-    () => [...new Set([...emotionOptions, ...emotions].map((item) => item.trim()).filter(Boolean))],
-    [emotionOptions, emotions]
-  );
+  function change(fields: Partial<typeof draft>) {
+    latestDraft.current = { ...latestDraft.current, ...fields };
+    setDraft(latestDraft.current);
+    if (!saving.current) {
+      setStatus("idle");
+      setMessage("");
+    }
+  }
 
-  useEffect(() => {
-    if (!initialized.current) {
-      initialized.current = true;
+  const saveDream = useCallback(async (nextStatus?: "DRAFT" | "ACTIVE" | "ARCHIVED", analyze = false) => {
+    if (readOnly || saving.current) return;
+
+    const snapshot = latestDraft.current;
+    const contentPlain = snapshot.contentPlain.trim();
+    const date = new Date(snapshot.dreamedAt);
+    if (!contentPlain || Number.isNaN(date.getTime())) {
+      setStatus("error");
+      setMessage(!contentPlain ? "先写下你记得的梦境片段。" : "请补全梦境的日期和时间。");
       return;
     }
-    setDirty(true);
-    setStatus("idle");
-  }, [title, contentPlain, dreamedAt, clarity, isRecurring, realityConnection, emotions]);
+
+    // Only the first save creates a record. Background updates preserve its existing status.
+    const id = dreamId.current;
+    const payload = {
+      ...snapshot,
+      title: snapshot.title.trim() || Array.from(contentPlain.replace(/\s+/g, " ")).slice(0, 24).join(""),
+      contentPlain,
+      dreamedAt: date.toISOString(),
+      realityConnection: snapshot.realityConnection || null,
+      status: nextStatus ?? (id ? undefined : "DRAFT")
+    };
+
+    saving.current = true;
+    setStatus("saving");
+    setMessage("正在保存…");
+    try {
+      const response = await fetch(id ? "/api/dreams/" + id : "/api/dreams", {
+        method: id ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) {
+        const errors: Record<number, string> = {
+          400: "请检查日期、标题和情绪标签后重试。",
+          401: "登录已过期，请先复制正文，再重新登录。",
+          403: "当前账号仅可浏览，请先复制正文。",
+          404: "找不到原记录，请复制正文后重新创建。"
+        };
+        setStatus("error");
+        setMessage(errors[response.status] || "保存失败，请稍后重试。");
+        return;
+      }
+
+      const result = await response.json();
+      dreamId.current = result.id;
+      setLastSaved(snapshot);
+      // Typing or dictation may have continued during this request.
+      if (latestDraft.current !== snapshot) {
+        setStatus("idle");
+        setMessage("");
+        return;
+      }
+
+      setStatus("saved");
+      setMessage(result.status === "DRAFT" ? "草稿已保存" : "梦境已保存");
+      if (nextStatus) {
+        let destination = "/dreams/" + result.id;
+        // Persist first so an unavailable provider can never discard an entry.
+        if (analyze && aiConfigured) {
+          setAnalyzing(true);
+          setMessage("日记已保存，正在提交解析…");
+          const response = await fetch("/api/dreams/" + result.id + "/analyze", { method: "POST" }).catch(() => null);
+          if (!response?.ok) destination += "?saved=analysis-failed";
+        }
+        startTransition(() => router.replace(destination));
+      }
+    } catch {
+      setStatus("error");
+      setMessage("保存失败，请检查网络后重试。");
+    } finally {
+      saving.current = false;
+    }
+  }, [aiConfigured, readOnly, router]);
 
   useEffect(() => {
-    if (!initialDream?.id || !dirty) {
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      await saveDream("DRAFT", true);
-    }, 15000);
-
+    if (disabled || !dirty || status !== "idle" || !draft.contentPlain.trim()) return;
+    const timer = setTimeout(() => void saveDream(), 15000);
     return () => clearTimeout(timer);
-  }, [dirty, title, contentPlain, contentRich, dreamedAt, emotions, clarity, isRecurring, realityConnection, initialDream?.id]);
+  }, [disabled, dirty, draft, saveDream, status]);
+
+  useEffect(() => {
+    if (!dirty || readOnly) return;
+    function warnBeforeLeaving(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    function confirmNavigation(event: MouseEvent) {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      if (!(event.target instanceof Element)) return;
+      const link = event.target.closest("a");
+      if (!link || link.target === "_blank" || link.hasAttribute("download") || link.href === window.location.href) return;
+      if (link.origin === location.origin && !window.confirm("还有未保存的内容，确定离开吗？")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    document.addEventListener("click", confirmNavigation, true);
+    return () => {
+      window.removeEventListener("beforeunload", warnBeforeLeaving);
+      document.removeEventListener("click", confirmNavigation, true);
+    };
+  }, [dirty, readOnly]);
 
   function toggleEmotion(emotion: string) {
-    setEmotions((current) => (current.includes(emotion) ? current.filter((item) => item !== emotion) : [...current, emotion]));
+    const emotions = draft.emotions.includes(emotion)
+      ? draft.emotions.filter((item) => item !== emotion)
+      : [...draft.emotions, emotion];
+    change({ emotions });
   }
 
   function addCustomEmotion() {
-    const nextEmotion = customEmotion.trim();
-    if (!nextEmotion) {
-      return;
-    }
-
-    setEmotions((current) => (current.includes(nextEmotion) ? current : [...current, nextEmotion]));
+    const emotion = customEmotion.trim();
+    if (!emotion || emotionLimit) return;
+    if (!draft.emotions.includes(emotion)) toggleEmotion(emotion);
     setCustomEmotion("");
   }
 
-  function insertDictationText(text: string) {
-    dictationInsertId.current += 1;
-    setDictationInsert({
-      id: dictationInsertId.current,
-      text
-    });
-  }
-
-  async function saveDream(nextStatus: "DRAFT" | "ACTIVE", silent = false) {
-    if (readOnly) {
-      setStatus("error");
-      setMessage(readOnlyMessage || "访客浏览模式暂不支持保存。");
-      return;
-    }
-
-    if (!silent && !title.trim()) {
-      setStatus("error");
-      setMessage("请先填写梦境标题。");
-      return;
-    }
-
-    if (!silent && !contentPlain.trim()) {
-      setStatus("error");
-      setMessage("请先填写梦境内容。");
-      return;
-    }
-
-    const payload = {
-      title: title.trim() || "未命名梦境",
-      contentRich,
-      contentPlain: contentPlain.trim() || "空白草稿",
-      dreamedAt: new Date(dreamedAt).toISOString(),
-      emotions,
-      clarity,
-      isRecurring,
-      realityConnection: realityConnection || null,
-      status: nextStatus
-    };
-
-    try {
-      setStatus("saving");
-      if (!silent) {
-        setMessage(nextStatus === "DRAFT" ? "正在保存草稿..." : "正在保存梦境...");
-      }
-
-      const response = await fetch(endpoint, {
-        method,
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || "保存失败");
-      }
-
-      setDirty(false);
-      setStatus("saved");
-      setMessage(nextStatus === "DRAFT" ? "草稿已自动保存。" : "梦境已保存。");
-
-      if (!initialDream?.id) {
-        router.push(`/dreams/${result.id}`);
-        router.refresh();
-      } else {
-        router.refresh();
-      }
-    } catch (error) {
-      setStatus("error");
-      setMessage(error instanceof Error ? error.message : "保存失败");
-    }
-  }
-
   return (
-    <div className="app-panel stack-lg">
-      <div className="stack-sm">
-        <div className="brand-mark">
-          <span className="brand-orb" />
-          {mode === "create" ? "New Dream" : "Dream Detail"}
-        </div>
-        <h1 className="section-title">{mode === "create" ? "记录新的梦境" : "编辑并深化这条梦境"}</h1>
-        <p className="muted-text">
-          {mode === "create"
-            ? "支持富文本编辑与云端同步，你的梦境会被安全存储并自动解析"
-            : "当你修改内容后，系统会在 15 秒后自动保存草稿。"}
-        </p>
+    <div className="app-panel stack-lg dream-form">
+      <div className="dream-form-heading">
+        <h1 className="section-title">{mode === "create" ? "记录梦境" : "编辑梦境"}</h1>
+        {!readOnly ? (
+          <span className="helper-text" role="status">
+            {message || (dirty && !draft.contentPlain.trim() ? "正文为空，尚未保存" : "停止输入 15 秒后自动保存")}
+          </span>
+        ) : null}
       </div>
 
       {readOnlyMessage ? <div className="notice">{readOnlyMessage}</div> : null}
 
-      <div className="grid-two">
-        <label className="field-group">
-          <span className="field-label">梦境标题</span>
-          <input className="field-input" disabled={readOnly} value={title} onChange={(event) => setTitle(event.target.value)} />
-        </label>
-
-        <label className="field-group">
-          <span className="field-label">梦境发生时间</span>
-          <input
-            className="field-input"
-            disabled={readOnly}
-            type="datetime-local"
-            value={dreamedAt}
-            onChange={(event) => setDreamedAt(event.target.value)}
-          />
-        </label>
-      </div>
+      <input
+        aria-label="梦境标题"
+        className="field-input dream-title"
+        disabled={disabled}
+        maxLength={120}
+        placeholder="给这个梦起个名字（选填）"
+        value={draft.title}
+        onChange={(event) => change({ title: event.target.value })}
+      />
 
       <div className="field-group">
-        <span className="field-label">梦境内容</span>
-        <BrowserSpeechDictation disabled={readOnly} onTranscript={insertDictationText} />
+        <div className="dream-body-head">
+          <span className="field-label">梦境内容</span>
+          <BrowserSpeechDictation
+            disabled={disabled}
+            onTranscript={(text) => setDictationInsert((previous) => ({ id: (previous?.id ?? 0) + 1, text }))}
+          />
+        </div>
         <RichTextEditor
-          editable={!readOnly}
+          editable={!disabled}
           insertTextRequest={dictationInsert}
-          value={contentRich}
-          onChange={(payload) => {
-            setContentRich(payload.json);
-            setContentPlain(payload.text);
-          }}
+          value={draft.contentRich}
+          onChange={({ json, text }) => change({ contentRich: json, contentPlain: text })}
         />
       </div>
 
-      <div className="field-group">
-        <span className="field-label">情绪标签</span>
-        <div className="emotion-grid">
-          {visibleEmotionOptions.map((emotion) => (
-            <button
-              key={emotion}
-              className={cn("emotion-chip", emotions.includes(emotion) && "selected")}
-              disabled={readOnly}
-              onClick={() => toggleEmotion(emotion)}
-              type="button"
-            >
-              {emotion}
-            </button>
-          ))}
-        </div>
-        <div className="button-row">
+      <div className="grid-two">
+        <label className="field-group">
+          <span className="field-label">梦境时间</span>
           <input
             className="field-input"
-            disabled={readOnly}
-            onChange={(event) => setCustomEmotion(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                addCustomEmotion();
-              }
-            }}
-            placeholder="输入临时情绪标签"
-            style={{ flex: "1 1 220px" }}
-            value={customEmotion}
+            disabled={disabled}
+            type="datetime-local"
+            value={draft.dreamedAt}
+            onChange={(event) => change({ dreamedAt: event.target.value })}
           />
-          <button className="button button-secondary" disabled={readOnly || !customEmotion.trim()} onClick={addCustomEmotion} type="button">
-            添加标签
-          </button>
-        </div>
-      </div>
-
-      <div className="grid-two">
+        </label>
         <div className="field-group">
-          <span className="field-label">清晰度</span>
-          <div className="button-row">
+          <span className="field-label">清晰度 · {draft.clarity} 星</span>
+          <div className="clarity-stars" role="group" aria-label="清晰度">
             {[1, 2, 3, 4, 5].map((value) => (
               <button
                 key={value}
-                className={cn("button", clarity === value ? "button-primary" : "button-secondary")}
-                disabled={readOnly}
-                onClick={() => setClarity(value)}
+                aria-label={value + " 星"}
+                aria-pressed={draft.clarity === value}
+                data-filled={value <= draft.clarity}
+                disabled={disabled}
+                onClick={() => change({ clarity: value })}
                 type="button"
               >
-                {value} 星
+                <Star aria-hidden="true" size={23} fill={value <= draft.clarity ? "currentColor" : "none"} />
               </button>
             ))}
           </div>
         </div>
+      </div>
 
-        <div className="field-group">
-          <span className="field-label">重复梦境</span>
-          <label className="chip" style={{ display: "inline-flex", gap: 10, alignItems: "center" }}>
-            <input checked={isRecurring} disabled={readOnly} onChange={(event) => setIsRecurring(event.target.checked)} type="checkbox" />
-            标记为重复出现
-          </label>
+      <div className="field-group">
+        <span className="field-label">梦里的情绪 · {draft.emotions.length}/8</span>
+        <div className="emotion-grid">
+          {visibleEmotions.map((emotion) => {
+            const selected = draft.emotions.includes(emotion);
+            return (
+              <button
+                key={emotion}
+                className={cn("emotion-chip", selected && "selected")}
+                aria-pressed={selected}
+                disabled={disabled || (emotionLimit && !selected)}
+                onClick={() => toggleEmotion(emotion)}
+                type="button"
+              >
+                {emotion}
+              </button>
+            );
+          })}
+        </div>
+        <div className="button-row">
+          <input
+            aria-label="自定义情绪"
+            className="field-input"
+            disabled={disabled || emotionLimit}
+            onChange={(event) => setCustomEmotion(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                addCustomEmotion();
+              }
+            }}
+            placeholder={emotionLimit ? "最多选择 8 种情绪" : "其他感受"}
+            style={{ flex: "1 1 140px" }}
+            value={customEmotion}
+          />
+          <button className="button button-secondary" disabled={disabled || emotionLimit || !customEmotion.trim()} onClick={addCustomEmotion} type="button">
+            添加情绪
+          </button>
         </div>
       </div>
 
+      <label className="dream-recurring">
+        <input checked={draft.isRecurring} disabled={disabled} onChange={(event) => change({ isRecurring: event.target.checked })} type="checkbox" />
+        这个梦以前也出现过
+      </label>
+
       <label className="field-group">
-        <span className="field-label">现实关联</span>
+        <span className="field-label">现实关联（选填）</span>
         <textarea
           className="field-textarea"
-          disabled={readOnly}
-          value={realityConnection}
-          onChange={(event) => setRealityConnection(event.target.value)}
-          placeholder="比如：梦到的压力、现实中的预感、后来是否成真。"
+          disabled={disabled}
+          maxLength={4000}
+          value={draft.realityConnection}
+          onChange={(event) => change({ realityConnection: event.target.value })}
+          placeholder="它让你想起了最近发生的什么事？"
         />
       </label>
 
-      <div className="button-row">
+      {status === "error" ? <div className="notice danger-zone" role="alert">{message}</div> : null}
+      <div className="button-row dream-form-actions">
+        {aiConfigured && !readOnly && (
+          <button type="button" className="button button-primary" disabled={disabled || status === "saving"}
+            onClick={() => void saveDream(savedStatus, true)}>
+            <Sparkles size={16} /> 保存并解析
+          </button>
+        )}
+        <button
+          className={cn("button", aiConfigured ? "button-secondary" : "button-primary")}
+          disabled={disabled || status === "saving"}
+          type="button"
+          onClick={() => void saveDream(savedStatus)}
+        >
+          {mode === "create" ? "保存梦境" : "保存变更"}
+        </button>
         <button
           className="button button-secondary"
-          disabled={readOnly || pending || status === "saving"}
+          disabled={disabled || status === "saving"}
           type="button"
-          onClick={() =>
-            startTransition(() => {
-              void saveDream("DRAFT");
-            })
-          }
+          onClick={() => void saveDream("DRAFT")}
         >
-          保存草稿
+          {mode === "edit" && initialDream?.status !== "DRAFT" ? "转为草稿" : "保存草稿"}
         </button>
-        <button
-          className="button button-primary"
-          disabled={readOnly || pending || status === "saving"}
-          type="button"
-          onClick={() =>
-            startTransition(() => {
-              void saveDream("ACTIVE");
-            })
-          }
-        >
-          {mode === "create" ? "创建梦境" : "保存变更"}
-        </button>
-        {mode === "edit" ? (
-          <Link className="button button-ghost" href="/app">
-            返回总览
-          </Link>
-        ) : null}
+        {mode === "edit" && !analyzing && (
+          <Link className="button button-ghost" href={"/dreams/" + initialDream?.id}>返回详情</Link>
+        )}
       </div>
-
-      {message ? (
-        <div className={cn("notice", status === "error" && "danger-zone")}>
-          {message}
-        </div>
-      ) : null}
     </div>
   );
 }

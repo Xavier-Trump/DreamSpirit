@@ -1,12 +1,24 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { DreamPicture } from "@/components/dream-picture";
 import { TimelineFilterForm } from "@/components/timeline-filter-form";
+import { DREAM_STATUS_LABELS } from "@/lib/constants";
 import { getViewer } from "@/lib/demo";
+import { getDreamImage } from "@/lib/dream-image";
 import { getDreamsByUser } from "@/lib/dreams";
-import { formatDateTime, truncateText } from "@/lib/utils";
+import { truncateText } from "@/lib/utils";
 
 type TimelineSearchParams = {
+  q?: string | string[];
+  from?: string | string[];
+  to?: string | string[];
+  emotion?: string | string[];
+  clarity?: string | string[];
+};
+
+type TimelineFilters = {
+  q?: string;
   from?: string;
   to?: string;
   emotion?: string;
@@ -21,12 +33,37 @@ function toDateKey(date: Date) {
   }).format(date);
 }
 
+function toTimeLabel(date: Date) {
+  return new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).format(date);
+}
+
 function parseDateInput(value?: string) {
-  if (!value) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return null;
   }
-  const date = new Date(`${value}T00:00:00`);
-  return Number.isNaN(date.getTime()) ? null : date;
+
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(0);
+  date.setHours(0, 0, 0, 0);
+  date.setFullYear(year, month - 1, day);
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
+}
+
+function getFirstSearchParam(value?: string | string[]) {
+  return Array.isArray(value) ? value[0] : value;
 }
 
 export default async function TimelinePage({
@@ -39,14 +76,30 @@ export default async function TimelinePage({
     redirect("/sign-in");
   }
 
-  const params = await searchParams;
+  const rawParams = await searchParams;
+  const params: TimelineFilters = {
+    q: getFirstSearchParam(rawParams.q),
+    from: getFirstSearchParam(rawParams.from),
+    to: getFirstSearchParam(rawParams.to),
+    emotion: getFirstSearchParam(rawParams.emotion),
+    clarity: getFirstSearchParam(rawParams.clarity)
+  };
   const dreams = await getDreamsByUser(viewer.id);
   const allEmotions = [...new Set(dreams.flatMap((dream) => dream.emotions))].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const fromDate = parseDateInput(params.from);
   const toDate = parseDateInput(params.to);
   const clarity = params.clarity ? Number(params.clarity) : null;
+  const query = params.q?.trim().toLowerCase() ?? "";
 
   const filteredDreams = dreams.filter((dream) => {
+    if (query) {
+      const searchableText = [dream.title, dream.contentPlain, dream.realityConnection ?? ""]
+        .join("\n")
+        .toLowerCase();
+      if (!searchableText.includes(query)) {
+        return false;
+      }
+    }
     if (fromDate && dream.dreamedAt < fromDate) {
       return false;
     }
@@ -76,66 +129,69 @@ export default async function TimelinePage({
     }
     return groups;
   }, []);
+  const hasActiveFilters = Boolean(
+    query || params.from || params.to || params.emotion || params.clarity
+  );
 
   return (
     <div className="stack-lg">
       <section className="app-panel stack-lg timeline-filter-panel">
-        <div className="stack-sm">
-          <span className="brand-mark">
-            <span className="brand-orb" />
-            Timeline
-          </span>
-          <h1 className="section-title">梦境时间轴</h1>
-          <p className="muted-text">按时间线查看、筛选你的梦境记录</p>
+        <div className="timeline-header">
+          <div className="stack-sm">
+            <h1 className="section-title">时间轴</h1>
+            <p className="muted-text">共 {filteredDreams.length} 条梦境</p>
+          </div>
+          {viewer.canWrite && <Link className="button button-primary" href="/dreams/new">记录新梦境</Link>}
         </div>
 
         <TimelineFilterForm emotions={allEmotions} initialValues={params} />
       </section>
 
       <section className="app-panel stack-md">
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center" }}>
-          <div>
-            <div className="field-label">筛选结果</div>
-            <h2 className="panel-title">{filteredDreams.length} 条梦境</h2>
-          </div>
-          <Link className="button button-secondary" href="/dreams/new">
-            记录新梦境
-          </Link>
-        </div>
-
         <div className="timeline-list">
           {grouped.length === 0 ? (
-            <div className="card">
-              <div style={{ fontWeight: 800 }}>没有符合条件的梦境</div>
-              <p className="helper-text">换一组筛选条件，或者先记录新的梦境。</p>
+            <div className="card stack-sm timeline-empty">
+              <strong>{hasActiveFilters ? "没有符合条件的梦境" : "还没有梦境记录"}</strong>
+              <p className="helper-text">
+                {hasActiveFilters
+                  ? "试试更短的关键词，或清空筛选后重新查看。"
+                  : "记下醒来后仍记得的片段，梦境会按时间出现在这里。"}
+              </p>
             </div>
           ) : (
             grouped.map((group) => (
               <div className="timeline-day" key={group.date}>
                 <div className="timeline-date">{group.date}</div>
                 <div className="timeline-stack">
-                  {group.dreams.map((dream) => (
-                    <Link className="timeline-item" href={`/dreams/${dream.id}`} key={dream.id}>
-                      <div className="timeline-dot" />
-                      <div className="stack-sm">
-                        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
-                          <div style={{ fontWeight: 800 }}>{dream.title}</div>
-                          <span className="status-badge">{dream.status}</span>
+                  {group.dreams.map((dream) => {
+                    const image = getDreamImage(dream);
+
+                    return (
+                      <Link className="timeline-item" href={`/dreams/${dream.id}`} key={dream.id}>
+                        <div className="timeline-dot" />
+                        <div className="timeline-copy stack-sm">
+                          <div className="timeline-item-head">
+                            <h3>{dream.title}</h3>
+                            <div className="timeline-item-meta">
+                              <span className="status-badge">{DREAM_STATUS_LABELS[dream.status]}</span>
+                              <time dateTime={dream.dreamedAt.toISOString()}>{toTimeLabel(dream.dreamedAt)}</time>
+                            </div>
+                          </div>
+                          <p className="muted-text">{truncateText(dream.contentPlain, 180)}</p>
+                          <div className="badge-row">
+                            {dream.emotions.map((emotion) => (
+                              <span className="chip" key={`${dream.id}-${emotion}`}>
+                                {emotion}
+                              </span>
+                            ))}
+                            <span className="chip">清晰度 {dream.clarity}/5</span>
+                            {dream.isRecurring ? <span className="chip">重复梦境</span> : null}
+                          </div>
                         </div>
-                        <div className="helper-text">{formatDateTime(dream.dreamedAt)}</div>
-                        <p className="muted-text">{truncateText(dream.contentPlain, 180)}</p>
-                        <div className="badge-row">
-                          {dream.emotions.map((emotion) => (
-                            <span className="chip" key={`${dream.id}-${emotion}`}>
-                              {emotion}
-                            </span>
-                          ))}
-                          <span className="chip">清晰度 {dream.clarity}/5</span>
-                          {dream.isRecurring ? <span className="chip">重复梦境</span> : null}
-                        </div>
-                      </div>
-                    </Link>
-                  ))}
+                        {image && <DreamPicture url={image} title={dream.title} thumbnail />}
+                      </Link>
+                    );
+                  })}
                 </div>
               </div>
             ))
